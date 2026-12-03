@@ -32,13 +32,15 @@ import urllib.request
 from hashlib import sha256
 
 # ----------------------------------------------------------------------------- config
-# Defaults target a default Docker Omni: embedded etcd on http://localhost:2379,
-# plaintext, no client-cert auth. TLS/cert options are only needed for external
-# etcd. All overridable via flags (see main) or the matching env vars.
+# Defaults target Omni >= 1.13's embedded etcd on https://localhost:2379. It is
+# only exposed with --etcd-embedded-cert-path/--etcd-embedded-key-path, over mutual
+# TLS, so pass that cert/key via --etcd-cert/--etcd-key (the cert doubles as the CA
+# when Omni has no --etcd-embedded-ca-path). Older Omni served plaintext
+# http://localhost:2379. All overridable via flags (see main) or the matching env vars.
 RUN = os.path.dirname(os.path.abspath(__file__))
 ACCOUNT_ID = os.environ.get("ACCOUNT_ID", "")            # "" = auto-discover from etcd
-ETCD = os.environ.get("ETCD_ENDPOINT", "http://127.0.0.1:2379")
-ETCD_CA = os.environ.get("ETCD_CA", "")                  # empty = system roots
+ETCD = os.environ.get("ETCD_ENDPOINT", "https://localhost:2379")
+ETCD_CA = os.environ.get("ETCD_CA", "")                  # empty = system roots + client cert
 ETCD_CERT = os.environ.get("ETCD_CERT", "")              # empty = no client auth
 ETCD_KEY = os.environ.get("ETCD_KEY", "")
 ETCD_INSECURE = os.environ.get("ETCD_INSECURE", "") != ""
@@ -110,10 +112,13 @@ def walk_byte_strings(buf, depth=0, out=None):
 
 # ----------------------------------------------------------------------- etcd (HTTP v3)
 def _etcd_ctx():
-    # Plaintext endpoint: no TLS context at all (matches a default embedded Omni).
+    # Plaintext endpoint: no TLS context at all (embedded etcd of Omni < 1.13).
     if not ETCD.startswith("https://"):
         return None
     ctx = ssl.create_default_context(cafile=ETCD_CA or None)
+    # Omni >= 1.13 without --etcd-embedded-ca-path uses its single cert as the CA.
+    if not ETCD_CA and ETCD_CERT:
+        ctx.load_verify_locations(cafile=ETCD_CERT)
     ctx.check_hostname = False
     if ETCD_INSECURE:
         ctx.verify_mode = ssl.CERT_NONE
@@ -298,6 +303,10 @@ def main():
     ETCD, OMNI_PRIV, ACCOUNT_ID = a.etcd, a.private_key, a.account_id
     ETCD_CA, ETCD_CERT, ETCD_KEY, ETCD_INSECURE = a.etcd_ca, a.etcd_cert, a.etcd_key, a.insecure
     CLUSTER, CP_ENDPOINT, OUT = a.cluster, a.endpoint, a.out
+    if ETCD.startswith("https://") and not (ETCD_CERT and ETCD_KEY):
+        print("note: no --etcd-cert/--etcd-key given; Omni >= 1.13 only exposes its embedded etcd to\n"
+              "clients with a certificate (the one set via --etcd-embedded-cert-path/--etcd-embedded-key-path)",
+              file=sys.stderr)
 
     if not os.path.exists(OMNI_PRIV):
         raise SystemExit(

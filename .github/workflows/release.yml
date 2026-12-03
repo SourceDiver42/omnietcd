@@ -3,10 +3,23 @@ name: release
 on:
   push:
     tags: ["v*"]
+  # Weekly rebuild of main with the latest Go patch and dependency fixes. It
+  # publishes the next patch version only when the binaries actually changed.
+  schedule:
+    - cron: "23 5 * * 1"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a rebuild release if the binaries changed (main only)
+        type: boolean
+        default: false
 
-env:
-  OMNI_REF: v1.12.3
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -20,50 +33,82 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: omnietcd
-      - name: Clone Omni source
-        run: git clone --depth 1 --branch "$OMNI_REF" https://github.com/siderolabs/omni.git omni
-      - uses: actions/setup-go@v5
+      - id: build
+        uses: ./omnietcd/.github/actions/build-tools
         with:
-          go-version-file: omni/go.mod
-          cache-dependency-path: omni/go.sum
-      - name: Stage tools into the Omni checkout
-        run: cp -r omnietcd/go-tools/keyextract omnietcd/go-tools/importsecrets omnietcd/go-tools/omnietcd omni/cmd/
-      - name: Build
-        working-directory: omni
+          goos: ${{ matrix.goos }}
+          goarch: ${{ matrix.goarch }}
+      - name: Package
+        working-directory: ${{ steps.build.outputs.dist }}
         run: |
-          mkdir -p dist
-          for t in keyextract importsecrets omnietcd; do
-            go build -trimpath -ldflags "-s -w" -o "dist/$t" "./cmd/$t"
-          done
-          tar -C dist -czf "omnietcd-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" \
-            keyextract importsecrets omnietcd
+          name="${{ matrix.goos }}-${{ matrix.goarch }}"
+          tar -czf "$GITHUB_WORKSPACE/omnietcd-$name.tar.gz" keyextract importsecrets omnietcd
+          # Builds are reproducible, so these sums tell whether a rebuild changed anything.
+          sha256sum keyextract importsecrets omnietcd | sed "s#  #  $name/#" > "$GITHUB_WORKSPACE/binaries-$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: omnietcd-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: omni/omnietcd-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+          path: |
+            omnietcd-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+            binaries-${{ matrix.goos }}-${{ matrix.goarch }}.sha256
           if-no-files-found: error
 
   release:
     needs: build
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
+    if: >-
+      ${{ always() && (startsWith(github.ref, 'refs/tags/v') ||
+      (needs.build.result == 'success' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || inputs.publish))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Collect binary checksums
+        run: |
+          { cat artifacts/*/binaries-*.sha256; sha256sum extract_talos_config.py; } | sort -k2 > binaries.sha256
+          cat binaries.sha256
+      - id: tag
+        name: Pick the release tag
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          prev=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$prev" ] && gh release download "$prev" -p binaries.sha256 -O prev.sha256 2>/dev/null \
+            && cmp -s prev.sha256 binaries.sha256; then
+            echo "Binaries unchanged since $prev, nothing to publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          last=$(git tag -l --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          last=${last:-v0.0.0}
+          IFS=. read -r major minor patch <<< "${last#v}"
+          echo "tag=v${major}.${minor}.$((patch + 1))" >> "$GITHUB_OUTPUT"
+          echo "auto=true" >> "$GITHUB_OUTPUT"
       - name: Create release
+        if: steps.tag.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           shopt -s nullglob
-          assets=(artifacts/*/*.tar.gz extract_talos_config.py)
-          if [ ${#assets[@]} -eq 0 ]; then
+          tarballs=(artifacts/*/*.tar.gz)
+          if [ ${#tarballs[@]} -eq 0 ]; then
             echo "no build artifacts produced"; exit 1
           fi
-          gh release create "${{ github.ref_name }}" "${assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "${{ github.ref_name }}" \
-            --generate-notes
+          notes=()
+          if [ "${{ steps.tag.outputs.auto }}" = true ]; then
+            notes=(--notes "Automated rebuild of \`main\` with the latest Go patch release and fixed versions of vulnerable dependencies.")
+          fi
+          gh release create "$TAG" "${tarballs[@]}" extract_talos_config.py binaries.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --generate-notes "${notes[@]}"

@@ -65,7 +65,7 @@ func run() error {
 		outDir     string
 		insecure   bool
 	)
-	flag.StringVar(&etcdEP, "etcd", env("ETCD_ENDPOINT", "http://127.0.0.1:2379"), "etcd endpoint (https:// to enable TLS)")
+	flag.StringVar(&etcdEP, "etcd", env("ETCD_ENDPOINT", "https://localhost:2379"), "etcd endpoint (https:// to enable TLS)")
 	flag.StringVar(&accountID, "account-id", env("ACCOUNT_ID", ""), "Omni account id (auto-discovered from etcd when empty)")
 	flag.StringVar(&privKeyAsc, "private-key", env("OMNI_PRIVATE_KEY", "omni.asc"), "path to the OpenPGP private key Omni uses for etcd (omni.asc)")
 	flag.StringVar(&caFile, "etcd-ca", env("ETCD_CA", ""), "etcd server CA cert (empty uses the system roots)")
@@ -280,6 +280,24 @@ func dialEtcd(endpoint, caFile, certFile, keyFile string, insecure bool) (*clien
 				return nil, fmt.Errorf("no certs parsed from etcd CA %q", caFile)
 			}
 			tc.RootCAs = pool
+		} else if certFile != "" {
+			// Omni >= 1.13 started without --etcd-embedded-ca-path uses its single
+			// cert as the CA, so the client cert also validates the server. Keep the
+			// system roots too for external etcd with a publicly trusted cert.
+			pem, err := os.ReadFile(certFile)
+			if err != nil {
+				return nil, fmt.Errorf("read etcd client cert: %w", err)
+			}
+			pool, err := x509.SystemCertPool()
+			if err != nil {
+				pool = x509.NewCertPool()
+			}
+			pool.AppendCertsFromPEM(pem)
+			tc.RootCAs = pool
+		}
+		if certFile == "" || keyFile == "" {
+			fmt.Fprintln(os.Stderr, "note: no -etcd-cert/-etcd-key given; Omni >= 1.13 only exposes its embedded etcd to clients\n"+
+				"with a certificate (the one set via --etcd-embedded-cert-path/--etcd-embedded-key-path)")
 		}
 		if certFile != "" && keyFile != "" {
 			cert, err := tls.LoadX509KeyPair(certFile, keyFile)

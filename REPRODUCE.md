@@ -62,8 +62,9 @@ export TALOSCONFIG=$PWD/talosconfig
 ./importsecrets
 
 # 3. decrypt the whole store and dump the secrets
-#    (this lab runs external etcd with mutual TLS; a default embedded Omni
-#     needs none of the -etcd-* flags, just -private-key)
+#    (this lab runs external etcd with mutual TLS; for embedded etcd on
+#     Omni >= 1.13 pass the --etcd-embedded-cert-path cert/key instead, see
+#     go-tools/BUILD.md)
 ./keyextract -etcd https://127.0.0.1:2379 \
   -etcd-ca etcd-certs/ca.crt -etcd-cert etcd-certs/client.crt -etcd-key etcd-certs/client.key \
   -private-key keys/omni.asc

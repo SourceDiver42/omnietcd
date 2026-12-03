@@ -44,7 +44,7 @@ services:
       - "5556:5556"
 
   omni:
-    image: ghcr.io/siderolabs/omni:latest
+    image: ghcr.io/siderolabs/omni:v1.14.1
     container_name: omni
     depends_on:
       - etcd

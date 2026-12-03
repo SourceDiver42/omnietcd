@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "labels": ["dependencies"],
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["security"]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Versions annotated with a '# renovate:' comment in workflows and actions",
+      "managerFilePatterns": ["/^\\.github/(actions|workflows)/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\S+:\\s*(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Omni release in the build instructions",
+      "managerFilePatterns": ["/^go-tools/BUILD\\.md$/"],
+      "matchStrings": ["--branch (?<currentValue>v\\S+) https://github\\.com/siderolabs/omni\\.git"],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "siderolabs/omni"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The tools build against Omni's packages and the lab runs its image: bump together, review by hand",
+      "matchPackageNames": ["siderolabs/omni", "ghcr.io/siderolabs/omni"],
+      "groupName": "Omni"
+    },
+    {
+      "description": "CI plumbing is covered by the build workflow, so merge it once checks pass",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pinDigest"],
+      "automerge": true
+    },
+    {
+      "matchPackageNames": ["golang.org/x/vuln"],
+      "automerge": true
+    }
+  ]
+}

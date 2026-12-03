@@ -1,0 +1,101 @@
+name: build-tools
+description: >
+  Build the Go tools inside an Omni checkout with the latest Go patch release,
+  after upgrading every module govulncheck reports with a known fix.
+
+inputs:
+  omni-ref:
+    description: Omni release the tools build against
+    # renovate: datasource=github-releases depName=siderolabs/omni
+    default: v1.14.1
+  src:
+    description: Path of the omnietcd checkout
+    default: omnietcd
+  goos:
+    default: linux
+  goarch:
+    default: amd64
+
+outputs:
+  dist:
+    description: Directory holding the built binaries
+    value: ${{ steps.build.outputs.dist }}
+
+runs:
+  using: composite
+  steps:
+    - name: Clone Omni source
+      shell: bash
+      run: git clone --depth 1 --branch "${{ inputs.omni-ref }}" https://github.com/siderolabs/omni.git omni
+
+    # Newest patch of the Go minor Omni asks for, so stdlib fixes land without
+    # waiting for an Omni release.
+    - id: go
+      shell: bash
+      run: |
+        echo "version=$(awk '/^go /{split($2, v, "."); print v[1] "." v[2] ".x"}' omni/go.mod)" >> "$GITHUB_OUTPUT"
+        echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+    - uses: actions/setup-go@v5
+      with:
+        go-version: ${{ steps.go.outputs.version }}
+        check-latest: true
+        cache-dependency-path: omni/go.sum
+
+    - name: Stage tools into the Omni checkout
+      shell: bash
+      run: cp -r "${{ inputs.src }}"/go-tools/keyextract "${{ inputs.src }}"/go-tools/importsecrets "${{ inputs.src }}"/go-tools/omnietcd omni/cmd/
+
+    - name: Install govulncheck
+      shell: bash
+      env:
+        # renovate: datasource=go depName=golang.org/x/vuln
+        GOVULNCHECK_VERSION: v1.10.0
+      run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+
+    # Bump only what has a known vulnerability, to its fixed version; a few
+    # rounds because an upgrade can pull in another affected module.
+    - name: Upgrade vulnerable modules
+      shell: bash
+      working-directory: omni
+      env:
+        GOOS: ${{ inputs.goos }}
+        GOARCH: ${{ inputs.goarch }}
+      run: |
+        for round in 1 2 3; do
+          fixes=$(govulncheck -format json ./cmd/keyextract ./cmd/importsecrets ./cmd/omnietcd \
+            | python3 "${{ github.action_path }}/govuln-fixes.py")
+          [ -z "$fixes" ] && break
+          echo "round $round:" $fixes
+          go get $fixes
+          go mod tidy
+        done
+        git diff --stat -- go.mod
+
+    - id: build
+      name: Build
+      shell: bash
+      working-directory: omni
+      env:
+        CGO_ENABLED: "0"
+        GOOS: ${{ inputs.goos }}
+        GOARCH: ${{ inputs.goarch }}
+      run: |
+        mkdir -p dist
+        for t in keyextract importsecrets omnietcd; do
+          go build -trimpath -ldflags "-s -w" -o "dist/$t" "./cmd/$t"
+        done
+        echo "dist=$PWD/dist" >> "$GITHUB_OUTPUT"
+
+    - name: Vulnerability report
+      shell: bash
+      working-directory: omni
+      env:
+        GOOS: ${{ inputs.goos }}
+        GOARCH: ${{ inputs.goarch }}
+      run: |
+        {
+          echo "### govulncheck: ${{ inputs.goos }}/${{ inputs.goarch }}, $(go env GOVERSION), Omni ${{ inputs.omni-ref }}"
+          echo '```'
+          govulncheck ./cmd/keyextract ./cmd/importsecrets ./cmd/omnietcd || true
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
