@@ -35,7 +35,7 @@ runs:
       run: |
         echo "version=$(awk '/^go /{split($2, v, "."); print v[1] "." v[2] ".x"}' omni/go.mod)" >> "$GITHUB_OUTPUT"
         echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
-    - uses: actions/setup-go@v5
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: ${{ steps.go.outputs.version }}
         check-latest: true
