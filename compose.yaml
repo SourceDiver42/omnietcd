@@ -32,7 +32,7 @@ services:
       - "2379:2379"
 
   dex:
-    image: dexidp/dex:v2.41.1
+    image: dexidp/dex:v2.46.1
     container_name: omni-dex
     networks:
       omni-net:
