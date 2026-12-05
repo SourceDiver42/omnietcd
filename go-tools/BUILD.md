@@ -7,7 +7,7 @@ an Omni source checkout rather than as a standalone module.
 1. Clone the matching Omni release:
 
    ```bash
-   git clone --depth 1 --branch v1.14.1 https://github.com/siderolabs/omni.git
+   git clone --depth 1 --branch v1.14.2 https://github.com/siderolabs/omni.git
    ```
 
 2. Copy each tool into `cmd/` of that checkout:
