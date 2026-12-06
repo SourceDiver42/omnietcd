@@ -9,7 +9,7 @@ networks:
 
 services:
   etcd:
-    image: gcr.io/etcd-development/etcd:v3.5.17
+    image: gcr.io/etcd-development/etcd:v3.7.4
     container_name: omni-etcd
     networks:
       omni-net:
