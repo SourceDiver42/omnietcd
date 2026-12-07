@@ -7,7 +7,7 @@ inputs:
   omni-ref:
     description: Omni release the tools build against
     # renovate: datasource=github-releases depName=siderolabs/omni
-    default: v1.14.1
+    default: v1.14.2
   src:
     description: Path of the omnietcd checkout
     default: omnietcd
