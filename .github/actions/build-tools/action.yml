@@ -49,7 +49,7 @@ runs:
       shell: bash
       env:
         # renovate: datasource=go depName=golang.org/x/vuln
-        GOVULNCHECK_VERSION: v1.10.0
+        GOVULNCHECK_VERSION: v1.11.0
       run: go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
 
     # Bump only what has a known vulnerability, to its fixed version; a few
